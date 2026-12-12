@@ -1255,6 +1255,8 @@ async function sendMessage() {
     return;
   }
 
+  if (appState.isRecording) stopVoiceInput();
+
   if (appState.editingMessageIndex !== null) {
     const conv = activeConv();
     const idx = appState.editingMessageIndex;
@@ -2069,39 +2071,69 @@ function toggleVoice() {
     return;
   }
   if (appState.isRecording) {
-    appState.recognition?.stop();
+    stopVoiceInput();
     return;
   }
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
   const recognition = new SR();
   appState.recognition = recognition;
   recognition.lang = navigator.language || 'en-US';
-  recognition.continuous = false;
+  recognition.continuous = true;
   recognition.interimResults = true;
+  let finalTranscript = '';
 
   recognition.onresult = (event) => {
-    const transcript = Array.from(event.results)
-      .map((r) => r[0].transcript)
-      .join('');
-    $('chatInput').value = transcript;
-    onInputChange($('chatInput'));
-    if (event.results[event.results.length - 1].isFinal) {
-      stopRecording();
-      sendMessage();
+    if (appState.recognition !== recognition) return;
+    let interimTranscript = '';
+    for (let i = event.resultIndex; i < event.results.length; i += 1) {
+      const transcript = event.results[i][0].transcript.trim();
+      if (!transcript) continue;
+      if (event.results[i].isFinal) {
+        finalTranscript = `${finalTranscript} ${transcript}`.trim();
+      } else {
+        interimTranscript = `${interimTranscript} ${transcript}`.trim();
+      }
     }
+    const input = $('chatInput');
+    input.value = [finalTranscript, interimTranscript].filter(Boolean).join(' ');
+    onInputChange(input);
   };
   recognition.onerror = (e) => {
+    if (e.error === 'no-speech' && appState.isRecording) return;
     stopRecording();
     toast(e.error === 'not-allowed' ? 'Microphone permission denied' : 'Voice input error', 'error');
   };
-  recognition.onend = () => stopRecording();
-  recognition.start();
+  recognition.onend = () => {
+    if (!appState.isRecording || appState.recognition !== recognition) {
+      stopRecording();
+      return;
+    }
+    try {
+      recognition.start();
+    } catch {
+      stopRecording();
+      toast('Voice input stopped unexpectedly. Please try again.', 'error');
+    }
+  };
   appState.isRecording = true;
+  try {
+    recognition.start();
+  } catch {
+    stopRecording();
+    toast('Voice input could not be started. Please try again.', 'error');
+    return;
+  }
   btn?.classList.add('recording');
   inpBtn?.classList.add('recording');
   if (btn) btn.innerHTML = '<i class="ti ti-microphone-off"></i>';
   if (inpBtn) inpBtn.innerHTML = '<i class="ti ti-microphone-off"></i>';
   toast('Listening… speak now');
+}
+
+function stopVoiceInput() {
+  const recognition = appState.recognition;
+  stopRecording();
+  recognition?.stop();
 }
 
 function stopRecording() {
